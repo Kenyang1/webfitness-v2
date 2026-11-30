@@ -1,0 +1,176 @@
+@page "/"
+@using WebFitness.Core
+@using System.Text.Json
+@using System.Globalization
+@inject IJSRuntime Browser
+
+<PageTitle>WebFitness 2.0 | Workout Journal</PageTitle>
+<div class="shell">
+<header class="topbar">
+    <button type="button" class="brand" @onclick='() => Navigate("Dashboard")' aria-label="WebFitness dashboard"><img src="mark.svg" alt="" /><span>WebFitness<span class="version">2.0</span></span></button>
+    <nav aria-label="Main navigation">
+        @foreach (var link in Tabs)
+        {
+            <button type="button" class="nav-link @(screen == link ? "active" : "")" aria-current="@(screen == link ? "page" : null)" @onclick="() => Navigate(link)">@link</button>
+        }
+    </nav>
+    <span class="profile"><span></span> LOCAL JOURNAL</span>
+</header>
+<main id="main" class="main-content">
+    @if (!loaded)
+    {
+        <section class="panel"><p>Opening your journal…</p></section>
+    }
+    else if (screen == "Dashboard")
+    {
+        <div class="page-header"><div><p class="eyebrow">YOUR TRAINING JOURNAL</p><h1>Dashboard</h1><p>Track your workouts and see how your lifts change over time.</p></div>
+        <button type="button" class="primary" @onclick='() => Navigate("Log workout")'>+ Log workout</button></div>
+        <section class="hero">
+            <div class="hero-copy"><p class="eyebrow"><span class="pulse"></span> TRAINING OVERVIEW</p><h2>Build strength.<br /><em>See the progress.</em></h2><p>Log your sets today and compare them with your last session.</p></div>
+            <div class="hero-art" aria-hidden="true"><span class="art-circle"></span><img src="mascot.svg" alt="" /></div>
+        </section>
+        <div class="stats">
+            <article class="panel stat"><span class="stat-icon">01 / LOG</span><strong>@workouts.Count</strong><span>Workouts logged</span></article>
+            <article class="panel stat"><span class="stat-icon">02 / SETS</span><strong>@workouts.Sum(w => w.SetCount)</strong><span>Total sets</span></article>
+            <article class="panel stat"><span class="stat-icon">03 / LOAD</span><strong>@workouts.Sum(w => w.Volume).ToString("#,0.##")<small> lb</small></strong><span>Total weight lifted</span></article>
+        </div>
+        <div class="dashboard-grid">
+            <section class="panel chart">
+                <div class="section-head"><div><p class="eyebrow">LIFT TRACKER</p><h2>Exercise progress</h2></div>
+                @if (ExerciseNames.Count > 0)
+                {
+                    <label class="sr-only" for="exercise-choice">Exercise</label>
+                    <select id="exercise-choice" @bind="chartExercise">@foreach (var name in ExerciseNames) {<option value="@name">@name</option>}</select>
+                }
+                </div>
+                @{ var points = WorkoutJournal.Progress(workouts, chartExercise); }
+                @if (points.Count > 0)
+                {
+                    var max = Math.Max(1,points.Max(p => p.Weight));
+                    <p class="hint">Heaviest set each day · lb</p>
+                    <div class="bars" role="list" aria-label="Recorded weights by day">
+                        @foreach (var point in points)
+                        {
+                            <div class="bar-item" role="listitem" aria-label="@($"{point.Day:MMM d}: {point.Weight:0.##} pounds")"><strong aria-hidden="true">@point.Weight.ToString("0.##")</strong><div class="bar-track"><div class="bar" style="@($"--height:{(100 * point.Weight / max).ToString(CultureInfo.InvariantCulture)}%")"></div></div><span>@point.Day.ToString("MMM d")</span></div>
+                        }
+                    </div>
+                }
+                else {<p class="empty">Log an exercise to start seeing progress here.</p>}
+            </section>
+            <section class="panel recent">
+                <div class="section-head"><div><p class="eyebrow">YOUR LOG</p><h2>Recent workouts</h2></div><button type="button" class="quiet" @onclick='() => Navigate("History")'>View history</button></div>
+                @foreach (var workout in Sorted.Take(3))
+                {
+                    <div class="recent-row"><div class="date-tile"><span>@workout.Day.ToString("MMM")</span><b>@workout.Day.Day</b></div><div><strong>@workout.Name</strong><p>@workout.Exercises.Count exercise@(workout.Exercises.Count == 1 ? "" : "s") · @workout.SetCount sets</p></div></div>
+                }
+                @if (workouts.Count == 0) {<p class="empty">Your first workout will show up here.</p>}
+            </section>
+        </div>
+    }
+    else if (screen == "Log workout")
+    {
+        <div class="page-header"><div><p class="eyebrow">NEW SESSION</p><h1>Log workout</h1><p>Add the exercises and sets you finished.</p></div></div>
+        <form class="workout-form" @onsubmit="SaveWorkout" @onsubmit:preventDefault>
+            <section class="panel form-section"><h2>Session details</h2><div class="fields two"><label>Workout name<input required maxlength="60" placeholder="e.g. Upper body" @bind="draftName" @bind:event="oninput" /></label><label>Date<input type="date" required @bind="draftDay" max="@today.ToString("yyyy-MM-dd")" /></label></div></section>
+            @for (var i = 0; i < drafts.Count; i++)
+            {
+                var exercise = drafts[i];
+                <section class="panel form-section" @key="exercise">
+                    <div class="section-head"><h2>Exercise @(i + 1)</h2><button type="button" class="quiet" aria-label="@($"Remove exercise {i+1}")" disabled="@(drafts.Count == 1)" @onclick="() => drafts.Remove(exercise)">Remove</button></div>
+                    <label>Exercise name<input required maxlength="60" placeholder="e.g. Bench press" list="known-exercises" @bind="exercise.Name" @bind:event="oninput" /></label>
+                    @for (var j = 0; j < exercise.Sets.Count; j++)
+                    {
+                        var set = exercise.Sets[j];
+                        <div class="fields set-row" @key="set"><span class="set-number">Set @(j + 1)</span><label>Reps<input type="number" min="1" max="999" required placeholder="8" @bind="set.Reps" @bind:event="oninput" /></label><label>Weight (lb)<input type="number" min="0" max="9999" step="0.01" required placeholder="0" @bind="set.Weight" @bind:event="oninput" /></label><button type="button" class="quiet" aria-label="@($"Remove set {j+1} from exercise {i+1}")" disabled="@(exercise.Sets.Count == 1)" @onclick="() => exercise.Sets.Remove(set)">Remove</button></div>
+                    }
+                    <button type="button" class="secondary" disabled="@(exercise.Sets.Count >= 20)" @onclick="() => exercise.Sets.Add(new())">+ Add set</button>
+                </section>
+            }
+            <datalist id="known-exercises">@foreach (var ex in ExerciseNames) {<option value="@ex"></option>}</datalist>
+            <div class="form-actions"><button type="button" class="secondary" disabled="@(drafts.Count >= 20)" @onclick="() => drafts.Add(new())">+ Add exercise</button><button type="submit" class="primary" disabled="@saving">Save workout</button></div>
+            <p class="feedback" role="status">@notice</p>
+        </form>
+    }
+    else
+    {
+        <div class="page-header"><div><p class="eyebrow">PAST SESSIONS</p><h1>History</h1><p>Review your sessions and the sets you put in.</p></div><button type="button" class="primary" @onclick='() => Navigate("Log workout")'>+ Log workout</button></div>
+        <p class="feedback" role="status">@notice</p>
+        @if (workouts.Count == 0) {<section class="panel"><p class="empty">No workouts yet. Log one to start building your history.</p></section>}
+        @foreach (var workout in Sorted)
+        {
+            <details class="panel history-item" @key="workout.Id" open="@(workout.Id == latest)">
+                <summary><span class="date-tile"><span>@workout.Day.ToString("MMM")</span><b>@workout.Day.Day</b></span><span><strong>@workout.Name</strong><small>@workout.Exercises.Count exercise@(workout.Exercises.Count == 1 ? "" : "s") · @workout.SetCount sets</small></span></summary>
+                <div class="history-detail">@foreach(var e in workout.Exercises) {<h3>@e.Name</h3><ul>@foreach (var s in e.Sets) {<li>@s.Reps reps × @s.Weight.ToString("0.##") lb</li>}</ul>}</div>
+            </details>
+        }
+    }
+</main>
+<footer><p>Demo entries are fictional. Changes stay in this browser.</p>
+@if(loaded) {<button type="button" class="quiet" disabled="@saving" @onclick="Reset">Reset demo data</button>}
+</footer>
+</div>
+
+@code {
+    private const string StorageKey = "webfitness-v2:workouts:1";
+    private static readonly string[] Tabs = ["Dashboard", "Log workout", "History"];
+    private string screen = Tabs[0];
+    private string draftName = "", notice = "", chartExercise = "Bench press";
+    private DateOnly today = DateOnly.FromDateTime(DateTime.Now);
+    private DateOnly draftDay;
+    private List<Workout> workouts = [];
+    private List<DraftExercise> drafts = [new()];
+    private bool loaded, saving;
+    private Guid? latest;
+    private IEnumerable<Workout> Sorted => workouts.OrderByDescending(w => w.Day);
+    private List<string> ExerciseNames => workouts.SelectMany(w => w.Exercises).Select(e => e.Name).Distinct(StringComparer.OrdinalIgnoreCase).Order().ToList();
+    private sealed class DraftExercise { public string Name {get;set;} = ""; public List<DraftSet> Sets {get;} = [new()]; }
+    private sealed class DraftSet { public int? Reps {get;set;} public decimal? Weight {get;set;} }
+    protected override async Task OnAfterRenderAsync(bool first)
+    {
+        if (!first) return;
+        try {
+            var localDate = await Browser.InvokeAsync<string>("webFitness.localDate");
+            if (DateOnly.TryParseExact(localDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed)) today = parsed;
+            var raw = await Browser.InvokeAsync<string?>("localStorage.getItem", StorageKey);
+            workouts = raw is null ? WorkoutJournal.Examples(today) : JsonSerializer.Deserialize(raw, JournalJsonContext.Default.ListWorkout) ?? WorkoutJournal.Examples(today);
+        } catch (Exception ex) when (ex is JSException or JsonException) { workouts = WorkoutJournal.Examples(today); }
+        draftDay = today;
+        if (!ExerciseNames.Contains(chartExercise)) chartExercise = ExerciseNames.FirstOrDefault() ?? "";
+        loaded = true;
+        StateHasChanged();
+    }
+    private void Navigate(string next) { if (screen == next) return; screen = next; notice = ""; }
+    private async Task<bool> Persist(List<Workout> next)
+    {
+        try { await Browser.InvokeVoidAsync("localStorage.setItem", StorageKey, JsonSerializer.Serialize(next, JournalJsonContext.Default.ListWorkout)); workouts = next; return true; }
+        catch (JSException) { notice = "Couldn’t save to this browser. Check your storage settings and try again."; return false; }
+    }
+    private async Task SaveWorkout()
+    {
+        if (saving) return;
+        if (string.IsNullOrWhiteSpace(draftName) || draftDay > today || drafts.Any(e => string.IsNullOrWhiteSpace(e.Name) ||
+                e.Sets.Any(s => s.Reps is null or < 1 or > 999 || s.Weight is null or < 0 or > 9999)))
+        { notice = "Enter a name, valid date, and valid reps and weight for each set."; return; }
+        saving = true;
+        try {
+            var workout = new Workout(Guid.NewGuid(), draftName.Trim(), draftDay, drafts.Select(e => new ExerciseEntry(e.Name.Trim(), e.Sets.Select(s => new SetEntry(s.Reps!.Value,s.Weight!.Value)).ToList())).ToList());
+            if (!await Persist([workout,..workouts])) return;
+            latest = workout.Id;
+            chartExercise = workout.Exercises[0].Name;
+            draftName = ""; draftDay = today; drafts = [new()];
+            Navigate("History");
+            notice = "Workout saved.";
+        } finally { saving = false; }
+    }
+    private async Task Reset()
+    {
+        if (saving) return;
+        saving = true;
+        try {
+            if (!await Browser.InvokeAsync<bool>("confirm", "Replace workouts stored in this browser with the example sessions?")) return;
+            if (!await Persist(WorkoutJournal.Examples(today))) return;
+            chartExercise = "Bench press"; latest = null; draftName = ""; draftDay = today; drafts = [new()]; Navigate("History");
+            notice = "Demo workouts restored.";
+        } finally { saving = false; }
+    }
+}
